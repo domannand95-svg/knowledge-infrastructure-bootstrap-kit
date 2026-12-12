@@ -73,3 +73,18 @@ def test_authorized_heading_change_preserves_typed_elements():
         event.startswith("PROTECTED_CONTENT|PRESERVED|")
         for event in result.classification_log
     )
+
+
+@pytest.mark.parametrize("old,new", [
+    ("version: 1.0", "version: 1.00"),
+    ("status: Test Fixture", "status: Other\nstatus: Test Fixture"),
+    ("    **Example**", "    ## Example"),
+])
+def test_protected_spelling(old, new):
+    doc = PROTECTED_DOCUMENT + "\n    **Example**\n"
+    assert NormalizationValidator().validate(doc, doc.replace(old, new)).error_code != ErrorCode.NONE
+
+
+def test_metadata_alias_collision():
+    doc = PROTECTED_DOCUMENT.replace("status:", "Status: Other\nstatus:")
+    assert NormalizationValidator().validate(doc, PROTECTED_DOCUMENT).error_code != ErrorCode.NONE

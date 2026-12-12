@@ -12,6 +12,18 @@ from .models import (
 )
 
 
+class UniqueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str":
+                raise yaml.YAMLError("Expected a plain string key")
+            if key.value in seen:
+                raise yaml.YAMLError("Duplicate metadata key")
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
+
+
 class DeterministicParser:
     URL_PATTERN = re.compile(r"https?://[^\s<>()\[\]{}]+")
     CITATION_PATTERN = re.compile(
@@ -207,6 +219,10 @@ class DeterministicParser:
                     token.map[0] if token.map else 0,
                 )
 
+            if token.type == "code_block" and token.map:
+                start, end = token.map
+                add("INDENTED_CODE", "\n".join(body_lines[start:end]), start)
+
             if token.type == "table_open" and token.map:
                 start, end = token.map
                 add("TABLE", "\n".join(body_lines[start:end]), start)
@@ -267,7 +283,7 @@ class DeterministicParser:
         fm_raw, body_raw = fm_match.groups()
 
         try:
-            fm_data = yaml.safe_load(fm_raw)
+            fm_data = yaml.load(fm_raw, Loader=UniqueLoader)
 
             if not isinstance(fm_data, dict):
                 raise ValidatorError(

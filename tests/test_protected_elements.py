@@ -81,7 +81,7 @@ def test_authorized_heading_change_preserves_typed_elements():
     ("    **Example**", "    ## Example"),
 ])
 def test_protected_spelling(old, new):
-    doc = PROTECTED_DOCUMENT + "\n    **Example**\n"
+    doc = PROTECTED_DOCUMENT + "\n    **Example**\n\nMore text.\n"
     assert NormalizationValidator().validate(doc, doc.replace(old, new)).error_code != ErrorCode.NONE
 
 

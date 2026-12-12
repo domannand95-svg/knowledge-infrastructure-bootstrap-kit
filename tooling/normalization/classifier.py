@@ -1,5 +1,7 @@
 import re
 
+import yaml
+
 from .models import DocumentParse, ErrorCode
 
 
@@ -94,7 +96,19 @@ class DeltaClassifier:
 
             migrated_source[normalized_key] = value
 
-        if migrated_source != candidate.frontmatter_data:
+        # Rewrite only parser-identified top-level key spans. Scalar spelling,
+        # comments and nested values must survive byte-for-byte.
+        expected = source.frontmatter_raw
+        mapping = yaml.compose(expected, Loader=yaml.SafeLoader)
+        for key, _ in reversed(mapping.value):
+            if key.value in self.LEGACY_METADATA_MAP:
+                expected = (expected[:key.start_mark.index]
+                            + self.LEGACY_METADATA_MAP[key.value]
+                            + expected[key.end_mark.index:])
+
+        if (len(migrated_source) != len(source.frontmatter_data)
+                or expected != candidate.frontmatter_raw
+                or migrated_source != candidate.frontmatter_data):
             classification_log.append(
                 "METADATA|REJECTED|error=ERR_PROTECTED_CONTENT"
             )

@@ -22,8 +22,13 @@ class UniqueLoader(yaml.SafeLoader):
     def construct_document(self, node):
         if isinstance(node, yaml.MappingNode):
             for key, value in node.value:
-                if key.value in ("status", "Status") and not isinstance(value, yaml.ScalarNode):
-                    raise yaml.YAMLError("Status must be a scalar")
+                if key.value in (
+                    "document_id", "Document ID",
+                    "version", "Version",
+                    "last_revised", "Last Revised",
+                    "status", "Status",
+                ) and not isinstance(value, yaml.ScalarNode):
+                    raise yaml.YAMLError("Required metadata must be a scalar")
         return super().construct_document(node)
 
     def construct_mapping(self, node, deep=False):

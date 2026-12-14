@@ -172,17 +172,17 @@ class DeterministicParser:
         self,
         body_raw: str,
         tokens,
-        eligible: dict[int, str],
-    ) -> tuple[str, list[str], dict[int, str]]:
+    ) -> tuple[str, list[str], dict[int, int]]:
         protected = self._protected_line_numbers(tokens)
         normalized_lines = []
-        normalized_eligible = {}
+        comparison_lines = {}
         previous_blank = False
         removed_trailing_whitespace = False
         collapsed_blank_lines = False
 
         for index, line in enumerate(body_raw.splitlines()):
             if index in protected:
+                comparison_lines[index] = len(normalized_lines)
                 normalized_lines.append(line)
                 previous_blank = False
                 continue
@@ -201,8 +201,7 @@ class DeterministicParser:
             else:
                 previous_blank = False
 
-            if index in eligible:
-                normalized_eligible[len(normalized_lines)] = eligible[index]
+            comparison_lines[index] = len(normalized_lines)
             normalized_lines.append(normalized_line)
 
         normalized_body = "\n".join(normalized_lines)
@@ -218,7 +217,7 @@ class DeterministicParser:
         if collapsed_blank_lines:
             transformations.append("BLANK_LINE_COLLAPSE")
 
-        return normalized_body, transformations, normalized_eligible
+        return normalized_body, transformations, comparison_lines
 
     def _validate_candidate_whitespace(self, body_raw: str, tokens) -> None:
         protected = self._protected_line_numbers(tokens)
@@ -393,6 +392,11 @@ class DeterministicParser:
             tokens,
         )
         eligible = self._heading_conversion_text(tokens, is_candidate)
+        outline = {
+            token.map[0]: int(token.tag[1])
+            for token in tokens
+            if token.type == "heading_open" and token.level == 0 and token.map
+        }
         comparison_body = body_raw
         whitespace_transformations = []
 
@@ -400,8 +404,11 @@ class DeterministicParser:
             (
                 comparison_body,
                 whitespace_transformations,
-                eligible,
-            ) = self._normalize_source_whitespace(body_raw, tokens, eligible)
+                comparison_lines,
+            ) = self._normalize_source_whitespace(body_raw, tokens)
+            eligible = {comparison_lines[i]: text for i, text in eligible.items()}
+            outline = {comparison_lines[i]: level for i, level in outline.items()}
+
         headings = []
 
         for index, token in enumerate(tokens):
@@ -451,4 +458,5 @@ class DeterministicParser:
             protected_elements=protected_elements,
             whitespace_transformations=whitespace_transformations,
             heading_conversion_text=eligible,
+            outline=outline,
         )

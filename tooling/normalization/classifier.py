@@ -1,4 +1,5 @@
 import re
+from bisect import bisect_left
 
 import yaml
 
@@ -123,6 +124,43 @@ class DeltaClassifier:
 
         return ErrorCode.NONE
 
+    @staticmethod
+    def _parented_outline(levels: dict[int, int]) -> dict[int, tuple[int, int | None]]:
+        """Identify parents by comparison line, even when titles repeat."""
+        stack = []
+        outline = {}
+        for line, level in levels.items():
+            if level > len(stack) + 1 or (level == 1 and stack):
+                return {}  # Missing ancestor or multiple roots.
+            del stack[level - 1:]
+            outline[line] = (level, stack[-1] if stack else None)
+            stack.append(line)
+        return outline
+
+    @staticmethod
+    def _conversion_plan(source: DocumentParse, outline: dict) -> dict[int, tuple[int, int]]:
+        """Choose only unique insertions into the original top-level outline."""
+        lines = list(outline)
+        plan = {}
+        for line in source.heading_conversion_text:
+            pos = bisect_left(lines, line)
+            if not pos:
+                continue
+            previous = lines[pos - 1]
+            depth, parent = outline[previous]
+            # No skipped depth, no second H1. A shallower insertion than
+            # the next heading would become its parent, displacing the
+            # original one. Other existing parents then follow by nesting.
+            deepest = min(6, depth + 1)
+            shallowest = outline[lines[pos]][0] if pos < len(lines) else 2
+            if shallowest != deepest:
+                continue  # Either no legal insertion or multiple choices.
+            # At H6 only a sibling is possible. Otherwise this is a child.
+            target_parent = previous if deepest > depth else parent
+            if target_parent is not None:
+                plan[line] = (deepest, target_parent)
+        return plan
+
     def _verify_body_transformations(
         self,
         source: DocumentParse,
@@ -145,6 +183,10 @@ class DeltaClassifier:
                 f"candidate_lines={len(candidate_lines)}"
             )
             return ErrorCode.ERR_UNAUTHORIZED_DELTA
+
+        expected = self._parented_outline(source.outline)
+        plan = self._conversion_plan(source, expected)
+        actual = self._parented_outline(candidate.outline)
 
         for index, (source_line, candidate_line) in enumerate(
             zip(source_lines, candidate_lines)
@@ -173,8 +215,15 @@ class DeltaClassifier:
             # Text equality alone cannot establish the Markdown context.
             if result == ErrorCode.NONE:
                 text = source.heading_conversion_text.get(index)
-                if text is None or candidate.heading_conversion_text.get(index) != text:
+                if (
+                    text is None
+                    or candidate.heading_conversion_text.get(index) != text
+                    or index not in plan
+                    or actual.get(index) != plan[index]
+                ):
                     result = ErrorCode.ERR_UNAUTHORIZED_DELTA
+                else:
+                    expected[index] = plan[index]
 
             if result != ErrorCode.NONE:
                 classification_log.append(
@@ -191,6 +240,10 @@ class DeltaClassifier:
                 "BODY_LINE|AUTHORIZED|"
                 f"line={index + 1};class=HEADING_SYNTAX_INJECTION"
             )
+
+        if actual != expected:
+            classification_log.append("BODY|REJECTED|error=ERR_UNAUTHORIZED_DELTA")
+            return ErrorCode.ERR_UNAUTHORIZED_DELTA
 
         return ErrorCode.NONE
 

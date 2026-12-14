@@ -2,7 +2,8 @@
 
 import pytest
 
-from tooling.normalization.models import ErrorCode, ValidationOutcome
+from tooling.normalization.models import ErrorCode, ValidationOutcome, ValidatorError
+from tooling.normalization.parser import DeterministicParser
 from tooling.normalization.validator import NormalizationValidator
 
 
@@ -75,4 +76,38 @@ def test_unchanged_metadata_must_still_be_valid(value):
 def test_one_to_one_rename_preserves_scalar(value):
     candidate = METADATA.replace("Draft", value)
     source = candidate.replace("status:", "Status:")
+    assert validate(source, candidate).outcome == ValidationOutcome.NORMALIZED
+
+
+REQUIRED_FIELDS = [
+    ("document_id", "Document ID", "GUIDE-001"),
+    ("version", "Version", "1.0"),
+    ("last_revised", "Last Revised", "2026-08-10"),
+    ("status", "Status", "Draft"),
+]
+
+
+@pytest.mark.parametrize("canonical,legacy,original", REQUIRED_FIELDS)
+@pytest.mark.parametrize("use_legacy", [False, True], ids=["canonical", "legacy"])
+@pytest.mark.parametrize("value", ["[item]", "{label: item}"], ids=["sequence", "mapping"])
+def test_required_fields_reject_collections_even_unchanged(
+    canonical, legacy, original, use_legacy, value
+):
+    key = legacy if use_legacy else canonical
+    metadata = METADATA.replace(f"{canonical}: {original}", f"{key}: {value}")
+    # Check the source independently of the candidate's canonical key requirement.
+    text = f"---\n{metadata}\n---\n\n# Guide\n\nOrdinary notes.\n"
+    with pytest.raises(ValidatorError) as error:
+        DeterministicParser().parse(text, is_candidate=False)
+    assert error.value.code == ErrorCode.ERR_FM_SYNTAX
+    result = validate(metadata, metadata)
+    assert result.outcome == ValidationOutcome.QUARANTINE
+    assert result.error_code == ErrorCode.ERR_FM_SYNTAX
+
+
+@pytest.mark.parametrize("canonical,legacy,original", REQUIRED_FIELDS)
+def test_required_scalar_survives_legacy_rename(canonical, legacy, original):
+    candidate = METADATA.replace("version: 1.0", "version: 1.00000000000000001")
+    source = candidate.replace(f"{canonical}:", f"{legacy}:")
+    assert validate(candidate, candidate).outcome == ValidationOutcome.COMPLIANT
     assert validate(source, candidate).outcome == ValidationOutcome.NORMALIZED

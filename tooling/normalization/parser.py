@@ -116,6 +116,16 @@ class DeterministicParser:
         protected = set()
 
         for token in tokens:
+            if token.type == "inline" and token.map and any(
+                child.type == "hardbreak" for child in token.children or []
+            ):
+                # Only internal newlines can carry a space-delimited break.
+                # The last line still permits end-of-paragraph cleanup.
+                start = token.map[0]
+                for offset, line in enumerate(token.content.split("\n")[:-1]):
+                    if line.endswith("  "):
+                        protected.add(start + offset)
+
             if token.type not in {
                 "fence",
                 "code_block",
@@ -283,6 +293,15 @@ class DeterministicParser:
 
             if token.type == "inline" and token.children:
                 line = token.map[0] if token.map else 0
+                # Compare the original inline break sequence before accepting
+                # normalized line equality. Trimming can also expose a backslash.
+                breaks = [
+                    child.type for child in token.children
+                    if child.type in ("hardbreak", "softbreak")
+                ]
+                if "hardbreak" in breaks:
+                    add("INLINE_BREAKS", ",".join(breaks), line)
+
                 search_offset = 0
 
                 for child in token.children:

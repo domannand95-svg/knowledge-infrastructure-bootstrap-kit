@@ -13,6 +13,19 @@ from .models import (
 
 
 class UniqueLoader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        # Alias events and anchored node events both carry an anchor name.
+        if self.peek_event().anchor is not None:
+            raise yaml.YAMLError("Metadata anchors and aliases are not allowed")
+        return super().compose_node(parent, index)
+
+    def construct_document(self, node):
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if key.value in ("status", "Status") and not isinstance(value, yaml.ScalarNode):
+                    raise yaml.YAMLError("Status must be a scalar")
+        return super().construct_document(node)
+
     def construct_mapping(self, node, deep=False):
         seen = set()
         for key, _ in node.value:

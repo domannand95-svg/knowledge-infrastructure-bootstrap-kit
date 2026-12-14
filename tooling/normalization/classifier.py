@@ -73,8 +73,8 @@ class DeltaClassifier:
             )
 
         return self._verify_body_transformations(
-            source.body_raw,
-            candidate.body_raw,
+            source,
+            candidate,
             classification_log,
         )
 
@@ -125,10 +125,12 @@ class DeltaClassifier:
 
     def _verify_body_transformations(
         self,
-        source_body: str,
-        candidate_body: str,
+        source: DocumentParse,
+        candidate: DocumentParse,
         classification_log: list[str],
     ) -> ErrorCode:
+        source_body = source.body_raw
+        candidate_body = candidate.body_raw
         if source_body == candidate_body:
             classification_log.append("BODY|NONE|no_body_delta")
             return ErrorCode.NONE
@@ -167,6 +169,12 @@ class DeltaClassifier:
                 source_line,
                 candidate_line,
             )
+
+            # Text equality alone cannot establish the Markdown context.
+            if result == ErrorCode.NONE:
+                text = source.heading_conversion_text.get(index)
+                if text is None or candidate.heading_conversion_text.get(index) != text:
+                    result = ErrorCode.ERR_UNAUTHORIZED_DELTA
 
             if result != ErrorCode.NONE:
                 classification_log.append(

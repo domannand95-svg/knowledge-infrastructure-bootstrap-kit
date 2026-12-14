@@ -125,13 +125,43 @@ class DeterministicParser:
 
         return protected
 
+    @staticmethod
+    def _heading_conversion_text(tokens, is_candidate: bool) -> dict[int, str]:
+        """Identify eligible blocks using the original Markdown node ranges."""
+        eligible = {}
+        block_type = "heading_open" if is_candidate else "paragraph_open"
+        for block, inline in zip(tokens, tokens[1:]):
+            if block.type != block_type or block.level != 0 or not block.map:
+                continue
+            start, end = block.map
+            if end != start + 1 or inline.type != "inline" or inline.map != block.map:
+                continue
+
+            # markdown-it can leave empty text tokens around strong emphasis.
+            children = [
+                child for child in inline.children or []
+                if child.type != "text" or child.content
+            ]
+            kinds = [child.type for child in children]
+            if is_candidate:
+                if kinds == ["text"]:
+                    eligible[start] = children[0].content
+            elif kinds in (
+                ["strong_open", "text", "strong_close"],
+                ["em_open", "text", "em_close"],
+            ):
+                eligible[start] = children[1].content
+        return eligible
+
     def _normalize_source_whitespace(
         self,
         body_raw: str,
         tokens,
-    ) -> tuple[str, list[str]]:
+        eligible: dict[int, str],
+    ) -> tuple[str, list[str], dict[int, str]]:
         protected = self._protected_line_numbers(tokens)
         normalized_lines = []
+        normalized_eligible = {}
         previous_blank = False
         removed_trailing_whitespace = False
         collapsed_blank_lines = False
@@ -156,6 +186,8 @@ class DeterministicParser:
             else:
                 previous_blank = False
 
+            if index in eligible:
+                normalized_eligible[len(normalized_lines)] = eligible[index]
             normalized_lines.append(normalized_line)
 
         normalized_body = "\n".join(normalized_lines)
@@ -171,7 +203,7 @@ class DeterministicParser:
         if collapsed_blank_lines:
             transformations.append("BLANK_LINE_COLLAPSE")
 
-        return normalized_body, transformations
+        return normalized_body, transformations, normalized_eligible
 
     def _validate_candidate_whitespace(self, body_raw: str, tokens) -> None:
         protected = self._protected_line_numbers(tokens)
@@ -231,6 +263,10 @@ class DeterministicParser:
                     token.content,
                     token.map[0] if token.map else 0,
                 )
+
+            if token.type == "html_block" and token.map:
+                start, end = token.map
+                add("HTML_BLOCK", "\n".join(body_lines[start:end]), start)
 
             if token.type == "code_block" and token.map:
                 start, end = token.map
@@ -332,6 +368,7 @@ class DeterministicParser:
             body_raw,
             tokens,
         )
+        eligible = self._heading_conversion_text(tokens, is_candidate)
         comparison_body = body_raw
         whitespace_transformations = []
 
@@ -339,7 +376,8 @@ class DeterministicParser:
             (
                 comparison_body,
                 whitespace_transformations,
-            ) = self._normalize_source_whitespace(body_raw, tokens)
+                eligible,
+            ) = self._normalize_source_whitespace(body_raw, tokens, eligible)
         headings = []
 
         for index, token in enumerate(tokens):
@@ -388,4 +426,5 @@ class DeterministicParser:
             headings=headings,
             protected_elements=protected_elements,
             whitespace_transformations=whitespace_transformations,
+            heading_conversion_text=eligible,
         )

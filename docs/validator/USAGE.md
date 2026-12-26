@@ -80,6 +80,18 @@ validation evidence only and never authorizes publication or promotion.
 | `ERR_PROSE_MUTATION` | Running prose changed. |
 | `ERR_UNAUTHORIZED_DELTA` | A difference does not match an implemented authorized transformation. |
 
+## Visual Heading Levels
+
+A bold or italic line becomes a heading only when the source outline allows exactly
+one level for it. A document with no title heading is quarantined, because a
+candidate cannot supply the missing title. Add the title to the source first. A bold
+line between two H2 headings is also quarantined, because both H2 and H3 would fit.
+
+## Frontmatter Limits
+
+Keys must be plain strings and unique. Anchors, aliases, merge keys and keys that YAML
+reads as another type, such as `1:` or `on:`, are quarantined even in unchanged files.
+
 ## Safety Boundary
 
 Validation results are advisory repository evidence until reviewed by a human operator. The validator does not authorize autonomous write-back, transformer execution, publication, or promotion of quarantined material.

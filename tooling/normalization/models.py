@@ -49,6 +49,10 @@ class DocumentParse:
     headings: List[HeadingNode] = field(default_factory=list)
     protected_elements: List[ProtectedElement] = field(default_factory=list)
     whitespace_transformations: List[str] = field(default_factory=list)
+    # Single-line source emphasis or candidate heading, keyed by comparison line.
+    heading_conversion_text: Dict[int, str] = field(default_factory=dict)
+    # Top-level Markdown heading levels keyed by comparison line.
+    outline: Dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

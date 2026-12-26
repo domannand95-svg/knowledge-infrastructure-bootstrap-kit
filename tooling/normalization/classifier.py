@@ -1,6 +1,10 @@
 import re
+from bisect import bisect_left
+
+import yaml
 
 from .models import DocumentParse, ErrorCode
+from .parser import split_lines
 
 
 class DeltaClassifier:
@@ -14,7 +18,8 @@ class DeltaClassifier:
     TERMINAL_PUNCTUATION = (".", ",", ";", ":", "?", "!")
 
     def _visual_heading_content(self, line: str) -> str | None:
-        stripped = line.strip()
+        # Other invisible characters are content, and must not vanish in a conversion.
+        stripped = line.strip(" \t")
         patterns = (
             r"\*\*(.+?)\*\*",
             r"\*([^*]+)\*",
@@ -71,8 +76,8 @@ class DeltaClassifier:
             )
 
         return self._verify_body_transformations(
-            source.body_raw,
-            candidate.body_raw,
+            source,
+            candidate,
             classification_log,
         )
 
@@ -94,7 +99,19 @@ class DeltaClassifier:
 
             migrated_source[normalized_key] = value
 
-        if migrated_source != candidate.frontmatter_data:
+        # Rewrite only parser-identified top-level key spans. Scalar spelling,
+        # comments and nested values must survive byte-for-byte.
+        expected = source.frontmatter_raw
+        mapping = yaml.compose(expected, Loader=yaml.SafeLoader)
+        for key, _ in reversed(mapping.value):
+            if key.value in self.LEGACY_METADATA_MAP:
+                expected = (expected[:key.start_mark.index]
+                            + self.LEGACY_METADATA_MAP[key.value]
+                            + expected[key.end_mark.index:])
+
+        if (len(migrated_source) != len(source.frontmatter_data)
+                or expected != candidate.frontmatter_raw
+                or migrated_source != candidate.frontmatter_data):
             classification_log.append(
                 "METADATA|REJECTED|error=ERR_PROTECTED_CONTENT"
             )
@@ -109,18 +126,57 @@ class DeltaClassifier:
 
         return ErrorCode.NONE
 
+    @staticmethod
+    def _parented_outline(levels: dict[int, int]) -> dict[int, tuple[int, int | None]]:
+        """Identify parents by comparison line, even when titles repeat."""
+        stack = []
+        outline = {}
+        for line, level in levels.items():
+            if level > len(stack) + 1 or (level == 1 and stack):
+                return {}  # Missing ancestor or multiple roots.
+            del stack[level - 1:]
+            outline[line] = (level, stack[-1] if stack else None)
+            stack.append(line)
+        return outline
+
+    @staticmethod
+    def _conversion_plan(source: DocumentParse, outline: dict) -> dict[int, tuple[int, int]]:
+        """Choose only unique insertions into the original top-level outline."""
+        lines = list(outline)
+        plan = {}
+        for line in source.heading_conversion_text:
+            pos = bisect_left(lines, line)
+            if not pos:
+                continue
+            previous = lines[pos - 1]
+            depth, parent = outline[previous]
+            # No skipped depth, no second H1. A shallower insertion than
+            # the next heading would become its parent, displacing the
+            # original one. Other existing parents then follow by nesting.
+            deepest = min(6, depth + 1)
+            shallowest = outline[lines[pos]][0] if pos < len(lines) else 2
+            if shallowest != deepest:
+                continue  # Either no legal insertion or multiple choices.
+            # At H6 only a sibling is possible. Otherwise this is a child.
+            target_parent = previous if deepest > depth else parent
+            if target_parent is not None:
+                plan[line] = (deepest, target_parent)
+        return plan
+
     def _verify_body_transformations(
         self,
-        source_body: str,
-        candidate_body: str,
+        source: DocumentParse,
+        candidate: DocumentParse,
         classification_log: list[str],
     ) -> ErrorCode:
+        source_body = source.body_raw
+        candidate_body = candidate.body_raw
         if source_body == candidate_body:
             classification_log.append("BODY|NONE|no_body_delta")
             return ErrorCode.NONE
 
-        source_lines = source_body.splitlines()
-        candidate_lines = candidate_body.splitlines()
+        source_lines = split_lines(source_body)
+        candidate_lines = split_lines(candidate_body)
 
         if len(source_lines) != len(candidate_lines):
             classification_log.append(
@@ -129,6 +185,10 @@ class DeltaClassifier:
                 f"candidate_lines={len(candidate_lines)}"
             )
             return ErrorCode.ERR_UNAUTHORIZED_DELTA
+
+        expected = self._parented_outline(source.outline)
+        plan = self._conversion_plan(source, expected)
+        actual = self._parented_outline(candidate.outline)
 
         for index, (source_line, candidate_line) in enumerate(
             zip(source_lines, candidate_lines)
@@ -154,6 +214,19 @@ class DeltaClassifier:
                 candidate_line,
             )
 
+            # Text equality alone cannot establish the Markdown context.
+            if result == ErrorCode.NONE:
+                text = source.heading_conversion_text.get(index)
+                if (
+                    text is None
+                    or candidate.heading_conversion_text.get(index) != text
+                    or index not in plan
+                    or actual.get(index) != plan[index]
+                ):
+                    result = ErrorCode.ERR_UNAUTHORIZED_DELTA
+                else:
+                    expected[index] = plan[index]
+
             if result != ErrorCode.NONE:
                 classification_log.append(
                     "BODY_LINE|REJECTED|"
@@ -169,6 +242,10 @@ class DeltaClassifier:
                 "BODY_LINE|AUTHORIZED|"
                 f"line={index + 1};class=HEADING_SYNTAX_INJECTION"
             )
+
+        if actual != expected:
+            classification_log.append("BODY|REJECTED|error=ERR_UNAUTHORIZED_DELTA")
+            return ErrorCode.ERR_UNAUTHORIZED_DELTA
 
         return ErrorCode.NONE
 
@@ -205,7 +282,7 @@ class DeltaClassifier:
     ) -> ErrorCode:
         heading_match = re.fullmatch(
             r"(#{1,6})[ \t]+(.+)",
-            candidate_line.strip(),
+            candidate_line.strip(" \t"),
         )
 
         source_content = self._visual_heading_content(source_line)

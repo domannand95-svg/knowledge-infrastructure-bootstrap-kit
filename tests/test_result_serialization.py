@@ -96,11 +96,11 @@ def test_contract_json_is_canonical_and_repeatable(result_schema):
 
 
 def test_normalized_result_serializes_with_exact_input_hashes(result_schema):
-    source = VALID_DOCUMENT.replace(
-        "# Serialization Fixture",
-        "**Serialization Fixture**",
-    )
-    result = fixed_validator().validate(source, VALID_DOCUMENT)
+    # The document needs a source heading above the converted line. A candidate cannot
+    # supply a missing title (tests/test_heading_outline.py).
+    source = VALID_DOCUMENT + "\n**Details**\n\nMore prose.\n"
+    candidate = source.replace("**Details**", "## Details")
+    result = fixed_validator().validate(source, candidate)
     payload = result.to_contract_dict()
 
     assert result.outcome == ValidationOutcome.NORMALIZED
@@ -108,7 +108,7 @@ def test_normalized_result_serializes_with_exact_input_hashes(result_schema):
         source.encode("utf-8")
     ).hexdigest()
     assert payload["candidate_sha256"] == hashlib.sha256(
-        VALID_DOCUMENT.encode("utf-8")
+        candidate.encode("utf-8")
     ).hexdigest()
     assert_schema_valid(payload, result_schema)
 

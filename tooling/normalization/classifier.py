@@ -18,7 +18,8 @@ class DeltaClassifier:
     TERMINAL_PUNCTUATION = (".", ",", ";", ":", "?", "!")
 
     def _visual_heading_content(self, line: str) -> str | None:
-        stripped = line.strip()
+        # Other invisible characters are content, and must not vanish in a conversion.
+        stripped = line.strip(" \t")
         patterns = (
             r"\*\*(.+?)\*\*",
             r"\*([^*]+)\*",
@@ -281,7 +282,7 @@ class DeltaClassifier:
     ) -> ErrorCode:
         heading_match = re.fullmatch(
             r"(#{1,6})[ \t]+(.+)",
-            candidate_line.strip(),
+            candidate_line.strip(" \t"),
         )
 
         source_content = self._visual_heading_content(source_line)

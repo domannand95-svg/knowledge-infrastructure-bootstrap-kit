@@ -1,3 +1,4 @@
+import json
 import re
 
 import yaml
@@ -370,12 +371,15 @@ class DeterministicParser:
 
         try:
             fm_data = yaml.load(fm_raw, Loader=UniqueLoader)
+            # Results repeat metadata as UTF-8, which has no form for lone surrogates.
+            json.dumps(fm_data, ensure_ascii=False, default=str).encode("utf-8")
         except (
             yaml.YAMLError,
             # PyYAML lets these escape for values such as 2026-13-45 or deep nesting.
             ValueError,
             TypeError,
-            KeyError,
+            LookupError,
+            ArithmeticError,
             AttributeError,
             RecursionError,
         ) as exc:

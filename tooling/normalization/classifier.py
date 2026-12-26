@@ -4,6 +4,7 @@ from bisect import bisect_left
 import yaml
 
 from .models import DocumentParse, ErrorCode
+from .parser import split_lines
 
 
 class DeltaClassifier:
@@ -173,8 +174,8 @@ class DeltaClassifier:
             classification_log.append("BODY|NONE|no_body_delta")
             return ErrorCode.NONE
 
-        source_lines = source_body.splitlines()
-        candidate_lines = candidate_body.splitlines()
+        source_lines = split_lines(source_body)
+        candidate_lines = split_lines(candidate_body)
 
         if len(source_lines) != len(candidate_lines):
             classification_log.append(

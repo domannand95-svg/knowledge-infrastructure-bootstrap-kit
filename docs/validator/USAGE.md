@@ -84,7 +84,13 @@ validation evidence only and never authorizes publication or promotion.
 
 A bold or italic line becomes a heading only when the source outline allows exactly
 one level for it. A document with no title heading is quarantined, because a
-candidate cannot supply the missing title. Add the title to the source first.
+candidate cannot supply the missing title. Add the title to the source first. A bold
+line between two H2 headings is also quarantined, because both H2 and H3 would fit.
+
+## Frontmatter Limits
+
+Keys must be plain strings and unique. Anchors, aliases, merge keys and keys that YAML
+reads as another type, such as `1:` or `on:`, are quarantined even in unchanged files.
 
 ## Safety Boundary
 

@@ -12,6 +12,18 @@ from .models import (
 )
 
 
+def split_lines(text: str) -> list[str]:
+    """Split into the lines that Markdown sees.
+
+    str.splitlines() also splits at form feeds, U+2028 and similar characters. Markdown does
+    not, so its line numbers and headings would no longer match.
+    """
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 class UniqueLoader(yaml.SafeLoader):
     def compose_node(self, parent, index):
         # Alias events and anchored node events both carry an anchor name.
@@ -32,6 +44,8 @@ class UniqueLoader(yaml.SafeLoader):
         return super().construct_document(node)
 
     def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.YAMLError("Expected a mapping")
         seen = set()
         for key, _ in node.value:
             if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str":
@@ -82,7 +96,7 @@ class DeterministicParser:
         opening_character = None
         opening_length = 0
 
-        for line in text.splitlines():
+        for line in split_lines(text):
             if opening_character is None:
                 opening_match = re.match(
                     r"^ {0,3}(`{3,}|~{3,})(.*)$",
@@ -180,7 +194,7 @@ class DeterministicParser:
         removed_trailing_whitespace = False
         collapsed_blank_lines = False
 
-        for index, line in enumerate(body_raw.splitlines()):
+        for index, line in enumerate(split_lines(body_raw)):
             if index in protected:
                 comparison_lines[index] = len(normalized_lines)
                 normalized_lines.append(line)
@@ -223,7 +237,7 @@ class DeterministicParser:
         protected = self._protected_line_numbers(tokens)
         previous_blank = False
 
-        for index, line in enumerate(body_raw.splitlines()):
+        for index, line in enumerate(split_lines(body_raw)):
             if index in protected:
                 previous_blank = False
                 continue
@@ -250,7 +264,7 @@ class DeterministicParser:
         body_raw: str,
         tokens,
     ) -> list[ProtectedElement]:
-        body_lines = body_raw.splitlines()
+        body_lines = split_lines(body_raw)
         records = []
         sequence = 0
 
@@ -356,18 +370,25 @@ class DeterministicParser:
 
         try:
             fm_data = yaml.load(fm_raw, Loader=UniqueLoader)
-
-            if not isinstance(fm_data, dict):
-                raise ValidatorError(
-                    ErrorCode.ERR_FM_SYNTAX,
-                    "Frontmatter YAML is not a mapping.",
-                )
-
-        except yaml.YAMLError as exc:
+        except (
+            yaml.YAMLError,
+            # PyYAML lets these escape for values such as 2026-13-45 or deep nesting.
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+        ) as exc:
             raise ValidatorError(
                 ErrorCode.ERR_FM_SYNTAX,
                 "YAML parsing failed.",
             ) from exc
+
+        if not isinstance(fm_data, dict):
+            raise ValidatorError(
+                ErrorCode.ERR_FM_SYNTAX,
+                "Frontmatter YAML is not a mapping.",
+            )
 
         if is_candidate:
             if not self.required_keys.issubset(fm_data.keys()):
